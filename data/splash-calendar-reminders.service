@@ -1,0 +1,13 @@
+[Unit]
+Description=Reminders of the SplashOS Calendar
+# not for the login screen
+ConditionUser=!@system
+
+[Service]
+ExecStart=/usr/bin/splash-calendar --reminders
+Restart=on-failure
+RestartSec=10
+Slice=background.slice
+
+[Install]
+WantedBy=default.target

@@ -246,6 +246,53 @@ fn parse_duration(text: &str) -> Option<i64> {
     Some(sign * total)
 }
 
+/// When to remind of an event, in seconds; before it is negative.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reminder {
+    Start(i64),
+    End(i64),
+    /// one moment, however often the event repeats
+    At(i64),
+}
+
+impl Reminder {
+    fn read(c: &Component) -> Option<Reminder> {
+        // Apple's way of saying that there is none
+        if c.name != "VALARM" || c.prop("ACTION").is_some_and(|a| a.value.eq_ignore_ascii_case("NONE")) {
+            return None;
+        }
+        let t = c.prop("TRIGGER")?;
+        match parse_duration(&t.value) {
+            Some(s) if t.param("RELATED").is_some_and(|r| r.eq_ignore_ascii_case("END")) => Some(Reminder::End(s)),
+            Some(s) => Some(Reminder::Start(s)),
+            None => prop_time(t).map(|(w, z)| Reminder::At(z.unwrap_or(Zone::Local).unix(w))),
+        }
+    }
+
+    fn write(self, title: &str) -> Component {
+        let length = |s: i64| format!("{}PT{}", if s < 0 { "-" } else { "" }, if s % 60 == 0 { format!("{}M", s.abs() / 60) } else { format!("{}S", s.abs()) });
+        let trigger = match self {
+            Reminder::Start(s) => Prop::new("TRIGGER", length(s)),
+            Reminder::End(s) => Prop { params: vec![("RELATED".into(), "END".into())], ..Prop::new("TRIGGER", length(s)) },
+            Reminder::At(u) => Prop { params: vec![("VALUE".into(), "DATE-TIME".into())], ..Prop::new("TRIGGER", write_time(Zone::Utc.wall(u), &Zone::Utc)) },
+        };
+        let mut c = Component::new("VALARM");
+        c.props.extend([Prop::new("ACTION", "DISPLAY"), trigger]);
+        // it has to have one
+        c.set_text("DESCRIPTION", if title.is_empty() { "Event" } else { title });
+        c
+    }
+
+    /// The moment, for one time the event happens.
+    pub fn unix(self, o: &Occurrence) -> i64 {
+        match self {
+            Reminder::Start(s) => Zone::Local.unix(o.start) + s,
+            Reminder::End(s) => Zone::Local.unix(o.end) + s,
+            Reminder::At(u) => u,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub uid: String,
@@ -265,6 +312,7 @@ pub struct Event {
     /// this one takes the place of the repetition that started then (in our
     /// `zone`)
     pub instead_of: Option<Wall>,
+    pub reminders: Vec<Reminder>,
 }
 
 /// One time an event happens, on the clocks here.
@@ -319,6 +367,7 @@ impl Event {
             except,
             instead_of: c.prop("RECURRENCE-ID").and_then(there),
             zone,
+            reminders: c.children.iter().filter_map(Reminder::read).collect(),
         })
     }
 
@@ -347,6 +396,11 @@ impl Event {
         }
         c.set("EXDATE", None);
         c.props.extend(self.except.iter().map(|w| time("EXDATE", *w)));
+        // theirs stay as they are (sounds, who to mail) when nothing changed
+        if c.children.iter().filter_map(Reminder::read).collect::<Vec<_>>() != self.reminders {
+            c.children.retain(|a| a.name != "VALARM");
+            c.children.extend(self.reminders.iter().map(|r| r.write(&self.title)));
+        }
     }
 
     /// When it happens, as far as it touches the days `from..to` here.
@@ -438,6 +492,27 @@ mod tests {
         // ends at midnight: not on the next day
         let e = event("DTSTART:20261211T220000\nDTEND:20261212T000000");
         assert!(days(&e, (2026, 12, 12), (2026, 12, 13)).is_empty());
+    }
+
+    #[test]
+    fn reminders() {
+        let a = |t: &str| event(&format!("DTSTART:20261212T093000Z\nBEGIN:VALARM\nACTION:AUDIO\nTRIGGER{t}\nEND:VALARM")).reminders;
+        assert_eq!(a(":-PT15M"), [Reminder::Start(-900)]);
+        assert_eq!(a(";RELATED=END:PT0S"), [Reminder::End(0)]);
+        assert_eq!(a(";VALUE=DATE-TIME:20261212T080000Z"), [Reminder::At(1_797_062_400)]);
+        assert!(a(":soon").is_empty());
+        // written and read again; unchanged ones are left alone
+        let mut e = event("DTSTART:20261212T093000Z\nBEGIN:VALARM\nACTION:AUDIO\nX-SOUND:bell\nTRIGGER:-PT15M\nEND:VALARM");
+        let mut c = Component::new("VEVENT");
+        e.write(&mut c);
+        assert_eq!(Event::read(&c).unwrap().reminders, e.reminders);
+        c.children[0].props.push(Prop::new("X-SOUND", "bell"));
+        e.write(&mut c);
+        assert!(c.children[0].prop("X-SOUND").is_some());
+        e.reminders = vec![Reminder::Start(32_400), Reminder::End(-30), Reminder::At(1_797_062_400)];
+        e.write(&mut c);
+        assert_eq!(Event::read(&c).unwrap().reminders, e.reminders);
+        assert!(c.children[0].prop("X-SOUND").is_none());
     }
 
     #[test]

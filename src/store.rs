@@ -138,9 +138,18 @@ impl Store {
 
     /// What is on from day `from` until before `to`, in order.
     pub fn shown(&self, from: i32, to: i32) -> Vec<Shown> {
+        let mut out = self.list(|_| Some((from, to)));
+        out.sort_by(|a, b| (a.when.start.day, !a.event.all_day, a.when.start.sec, &a.event.title).cmp(&(b.when.start.day, !b.event.all_day, b.when.start.sec, &b.event.title)));
+        out
+    }
+
+    /// The events of calendars that are not hidden, on the days `range` gives
+    /// for each.
+    pub fn list(&self, range: impl Fn(&Event) -> Option<(i32, i32)>) -> Vec<Shown> {
         let mut out = Vec::new();
         for (ci, c) in self.calendars.iter().enumerate().filter(|(_, c)| !c.is_hidden()) {
             for (index, e) in &c.events {
+                let Some((from, to)) = range(e) else { continue };
                 let moved: Vec<Wall> = if e.rule.is_some() {
                     c.events.iter().filter(|(_, o)| o.uid == e.uid).filter_map(|(_, o)| Some(if o.all_day || e.all_day { o.instead_of? } else { o.zone.convert(o.instead_of?, &e.zone) })).collect()
                 } else {
@@ -149,7 +158,6 @@ impl Store {
                 out.extend(e.occurrences(from, to, &moved).into_iter().map(|when| Shown { calendar: ci, index: *index, event: e.clone(), when }));
             }
         }
-        out.sort_by(|a, b| (a.when.start.day, !a.event.all_day, a.when.start.sec, &a.event.title).cmp(&(b.when.start.day, !b.event.all_day, b.when.start.sec, &b.event.title)));
         out
     }
 
@@ -266,7 +274,7 @@ mod tests {
 
     fn event(title: &str, d: i32, hour: i32) -> Event {
         let start = Wall::new(d, hour, 0);
-        Event { uid: new_uid(), title: title.into(), location: String::new(), notes: String::new(), all_day: false, zone: Zone::Named("Europe/Amsterdam".into()), start, end: start.plus(3600), rule: None, odd_rule: false, except: vec![], instead_of: None }
+        Event { uid: new_uid(), title: title.into(), location: String::new(), notes: String::new(), all_day: false, zone: Zone::Named("Europe/Amsterdam".into()), start, end: start.plus(3600), rule: None, odd_rule: false, except: vec![], instead_of: None, reminders: vec![] }
     }
 
     #[test]

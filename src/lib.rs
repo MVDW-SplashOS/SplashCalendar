@@ -3,6 +3,7 @@ pub mod editor;
 pub mod event;
 pub mod gui;
 pub mod ics;
+pub mod remind;
 pub mod store;
 pub mod time;
 pub mod ui;

@@ -75,7 +75,7 @@ pub struct Window {
 }
 
 /// The desktop's clock format; 24 hours without its schema.
-fn h24() -> bool {
+pub fn h24() -> bool {
     const ID: &str = "org.gnome.desktop.interface";
     gio::SettingsSchemaSource::default().and_then(|s| s.lookup(ID, true)).filter(|s| s.has_key("clock-format")).is_none_or(|_| gio::Settings::new(ID).string("clock-format") == "24h")
 }

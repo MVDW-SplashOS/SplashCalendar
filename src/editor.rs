@@ -1,6 +1,6 @@
 //! The dialog that makes and changes events.
 
-use crate::event::{Event, Freq, Rule, Until};
+use crate::event::{Event, Freq, Reminder, Rule, Until};
 use crate::store::{self, Shown};
 use crate::time::{self, Wall, Zone};
 use adw::prelude::*;
@@ -22,6 +22,14 @@ const REPEATS: [(&str, Option<(Freq, i32)>); 6] = [
     ("Every Month", Some((Freq::Monthly, 1))),
     ("Every Year", Some((Freq::Yearly, 1))),
 ];
+
+/// Seconds from the start.
+const REMINDERS: [(&str, i64); 7] = [("At the Start", 0), ("5 Minutes Before", -300), ("15 Minutes Before", -900), ("30 Minutes Before", -1800), ("1 Hour Before", -3600), ("1 Day Before", -86_400), ("1 Week Before", -604_800)];
+const DAY_REMINDERS: [(&str, i64); 3] = [("That Day at 9:00", 32_400), ("The Day Before at 9:00", -54_000), ("A Week Before at 9:00", -572_400)];
+
+fn reminders(all_day: bool) -> &'static [(&'static str, i64)] {
+    if all_day { &DAY_REMINDERS } else { &REMINDERS }
+}
 
 /// A button with the date that opens a calendar.
 #[derive(Clone)]
@@ -81,6 +89,7 @@ pub struct Editor {
     pub end_day: DateButton,
     pub repeat: adw::ComboRow,
     pub save: gtk::Button,
+    pub remind: adw::ComboRow,
     ends: adw::SwitchRow,
     until: DateButton,
     until_row: adw::ActionRow,
@@ -111,6 +120,7 @@ impl Editor {
             odd_rule: false,
             except: vec![],
             instead_of: None,
+            reminders: vec![],
         });
         // on the clocks here, whatever its zone; an all-day event that gets
         // a time starts at nine
@@ -161,10 +171,12 @@ impl Editor {
         let until = DateButton::new(last.unwrap_or(from.day + 90));
         let until_row = adw::ActionRow::builder().title("Last Day").build();
         until_row.add_suffix(&until.button);
+        let remind = adw::ComboRow::builder().title("Reminder").build();
         let repeating = adw::PreferencesGroup::new();
         repeating.add(&repeat);
         repeating.add(&ends);
         repeating.add(&until_row);
+        repeating.add(&remind);
 
         let choice = adw::ComboRow::builder().title("Calendar").model(&gtk::StringList::new(&calendars.iter().map(String::as_str).collect::<Vec<_>>())).selected(calendar as u32).build();
         let notes = gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).top_margin(10).bottom_margin(10).left_margin(12).right_margin(12).height_request(90).accepts_tab(false).build();
@@ -199,7 +211,7 @@ impl Editor {
         view.set_content(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&adw::Clamp::builder().child(&column).build()).build()));
         let dialog = adw::Dialog::builder().title(if is_new { "New Event" } else { "Event" }).content_width(460).content_height(620).child(&view).default_widget(&save).build();
 
-        let e = Rc::new(Editor { dialog, title, all_day: all, start: start_clock, end: end_clock, start_day, end_day, repeat, save, ends, until, until_row, calendar: choice, location, notes, custom, h24, old });
+        let e = Rc::new(Editor { dialog, title, all_day: all, start: start_clock, end: end_clock, start_day, end_day, repeat, save, remind, ends, until, until_row, calendar: choice, location, notes, custom, h24, old });
         e.wire();
 
         let done = Rc::new(done);
@@ -242,7 +254,47 @@ impl Editor {
         e
     }
 
+    /// Does the old event say more about reminders than the choices can?
+    fn odd_reminders(&self, all_day: bool) -> bool {
+        all_day == self.old.all_day && match self.old.reminders.as_slice() {
+            [] => false,
+            [Reminder::Start(s)] => !reminders(all_day).iter().any(|(_, x)| x == s),
+            _ => true,
+        }
+    }
+
+    /// The choices for all-day events are others.
+    fn fill_reminders(&self) {
+        let all_day = self.all_day.is_active();
+        let mut names = vec!["None"];
+        names.extend(reminders(all_day).iter().map(|(n, _)| *n));
+        let at = match self.old.reminders.as_slice() {
+            [] => 0,
+            _ if self.odd_reminders(all_day) => {
+                names.push("Custom");
+                names.len() - 1
+            }
+            [Reminder::Start(s)] => reminders(all_day).iter().position(|(_, x)| x == s).map_or(1, |i| i + 1),
+            _ => 1,
+        };
+        // a choice made here already: something like it
+        let chosen = self.remind.model().is_some().then(|| self.remind.selected());
+        self.remind.set_model(Some(&gtk::StringList::new(&names)));
+        self.remind.set_selected(match chosen {
+            Some(0) => 0,
+            Some(_) if at == 0 => 1,
+            _ => at as u32,
+        });
+    }
+
     fn wire(self: &Rc<Self>) {
+        self.fill_reminders();
+        let weak = Rc::downgrade(self);
+        self.all_day.connect_active_notify(move |_| {
+            if let Some(e) = weak.upgrade() {
+                e.fill_reminders();
+            }
+        });
         let update = {
             let weak = Rc::downgrade(self);
             move || {
@@ -351,6 +403,14 @@ impl Editor {
             e.except = if all_day == self.old.all_day { e.except.iter().map(|w| w.plus(shift)).collect() } else { vec![] };
         }
         (e.start, e.end) = (start, end);
+        e.reminders = match self.remind.selected() as usize {
+            0 => vec![],
+            i => match reminders(all_day).get(i - 1) {
+                Some((_, s)) => vec![Reminder::Start(*s)],
+                // Custom: as it was
+                None => e.reminders,
+            },
+        };
         if let Some((_, f)) = REPEATS.get(self.repeat.selected() as usize) {
             let until = if self.ends.is_active() { Until::Day(self.until.get().max(start.day)) } else { Until::Forever };
             // as DTSTART is a moment, so must the end be

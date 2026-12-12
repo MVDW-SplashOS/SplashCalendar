@@ -131,11 +131,15 @@ fn main() {
     let e = w.create(Wall::new(d + 1, 9, 0), true);
     settle(300);
     e.title.set_text("Fair");
+    // that day at nine
+    e.remind.set_selected(1);
+    shot(&w.window, "reminder");
     e.end_day.set(d + 2);
     e.save.emit_clicked();
     settle(300);
     assert!(w.on(d + 2).iter().any(|s| s.event.title == "Fair") && !w.on(d + 3).iter().any(|s| s.event.title == "Fair"));
     assert!(std::fs::read_to_string(dir.join("personal.ics")).unwrap().contains("DTEND;VALUE=DATE:20261215"));
+    assert!(std::fs::read_to_string(dir.join("personal.ics")).unwrap().contains("TRIGGER:PT540M"));
 
     // the week
     w.go(d - 3);

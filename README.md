@@ -11,9 +11,14 @@ GNOME Calendar. The code is new.
 - **Time zones**: events keep their own and show on the clocks here.
 - **Import and export** of iCalendar (`.ics`) files.
 
-Not there yet: **reminders** (they need a notification service, which
-SplashOS does not have yet; reminders in imported events are kept in the
-file), online accounts, and changing a single day of a repeating event.
+- **Reminders**: before the event, or at nine for all-day events. They come
+  from a small service of your session (`splash-calendar --reminders`), so
+  the window need not be open; a click opens the calendar, "Again in 10
+  Minutes" repeats it. What came up while the computer was off comes at the
+  next login, if the event is not over. Hidden calendars do not remind.
+
+Not there yet: online accounts, and changing a single day of a repeating
+event.
 
 Each calendar is one iCalendar file in `~/.local/share/splash-calendar`.
 What the app does not understand stays in the file, and changes by others
@@ -26,6 +31,7 @@ folder.
 | `src/ics.rs` | reading and writing iCalendar files |
 | `src/event.rs` | events and when they repeat |
 | `src/store.rs` | the calendars on disk |
+| `src/remind.rs` | the reminder service |
 | `src/canvas.rs` | the widget under the month and the week |
 | `src/editor.rs` | the event dialog |
 | `src/gui.rs` | the window |
