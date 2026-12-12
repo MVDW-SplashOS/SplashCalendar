@@ -1,0 +1,16 @@
+.numeric { font-feature-settings: "tnum"; }
+.weekday { font-size: 9pt; font-weight: 600; opacity: 0.65; padding: 4px 2px; }
+.day { padding: 3px 4px; }
+.day.outside > label.number { opacity: 0.35; }
+.day.weekend { background: alpha(currentColor, 0.03); }
+.day:hover { background: alpha(currentColor, 0.05); }
+.number { font-weight: 600; min-width: 24px; min-height: 24px; border-radius: 99px; }
+.today .number, .number.today { background: var(--accent-bg-color); color: var(--accent-fg-color); }
+button.event { padding: 0 6px; min-height: 20px; border-radius: 6px; font-weight: 500; font-size: 9pt; box-shadow: none; }
+button.event.timed { padding: 2px 6px; margin: 1px; }
+button.more { padding: 0 6px; min-height: 18px; font-size: 9pt; font-weight: 600; }
+.past { opacity: 0.6; }
+.hour { font-size: 9pt; opacity: 0.6; }
+.notes { background: none; }
+.month-title { font-size: 13pt; font-weight: 700; }
+.swatch { min-width: 14px; min-height: 14px; border-radius: 99px; }

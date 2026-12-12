@@ -1,0 +1,30 @@
+[package]
+name = "splash-calendar"
+version = "0.1.0"
+edition = "2021"
+description = "SplashOS Calendar: events by month and week, kept in iCalendar files"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/MVDW-SplashOS/SplashCalendar"
+
+[lib]
+name = "splash_calendar"
+path = "src/lib.rs"
+
+[[bin]]
+name = "splash-calendar"
+path = "src/main.rs"
+
+# GTK must own the main thread: the GUI tests bring their own main()
+[[test]]
+name = "gui"
+path = "tests/gui.rs"
+harness = false
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.9", features = ["v4_12"] }
+adw = { package = "libadwaita", version = "0.7", features = ["v1_5"] }
+glib = { version = "0.20", features = ["v2_68"] }
+
+[profile.release]
+lto = true
+strip = true

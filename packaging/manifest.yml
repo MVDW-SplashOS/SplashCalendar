@@ -1,0 +1,9 @@
+# Basic package metadata
+package: "Splash_calendar"
+version: "0.1.0"
+
+# Build information
+build:
+  1:
+    script: "splash_calendar.sh"
+    patch: false

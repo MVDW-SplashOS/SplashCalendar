@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar
+Comment=Your events by month and week
+Exec=splash-calendar %U
+Icon=com.splashos.Calendar
+Terminal=false
+Categories=GTK;Office;Calendar;
+Keywords=event;appointment;schedule;agenda;reminder;ics;
+MimeType=text/calendar;
+StartupNotify=true
+# SplashShell shows the date in the icon
+X-SplashOS-LiveIcon=calendar
+X-SplashOS-LiveIconFace=com.splashos.Calendar-face
