@@ -189,7 +189,7 @@ impl Window {
             window, title, month, week, calendars, stack, month_head, week_head, week_scroll, picker, split, toasts, colors, dir,
             store: RefCell::new(store), settings: RefCell::new(settings),
             view: Cell::new(view), day: Cell::new(t), today: Cell::new(t), quiet: Cell::new(false),
-            h24, sunday: time::week_starts_sunday(&time::locale()), open: Cell::new(true),
+            h24, sunday: time::week_starts_sunday(), open: Cell::new(true),
         });
         w.actions(app);
         w.wire();

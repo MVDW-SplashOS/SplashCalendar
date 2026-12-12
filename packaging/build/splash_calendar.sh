@@ -8,5 +8,8 @@ install -v -D -m644 data/com.splashos.Calendar.desktop /usr/share/applications/c
 install -v -D -m644 data/com.splashos.Calendar.svg /usr/share/icons/hicolor/scalable/apps/com.splashos.Calendar.svg
 install -v -D -m644 data/com.splashos.Calendar-face.svg /usr/share/icons/hicolor/scalable/apps/com.splashos.Calendar-face.svg
 
+# an older cache would hide the icon
+gtk4-update-icon-cache -qtf /usr/share/icons/hicolor
+
 # the file types it opens
 update-desktop-database -q /usr/share/applications

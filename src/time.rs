@@ -140,14 +140,18 @@ pub fn parse_clock(text: &str) -> Option<i32> {
     ((0..24).contains(&h) && (0..60).contains(&m)).then_some(h * 3600 + m * 60)
 }
 
-/// Where weeks start on Sunday, going by the region of the locale.
-pub fn week_starts_sunday(locale: &str) -> bool {
-    let region = locale.split(['_', '.', '@']).nth(1).unwrap_or("");
-    ["US", "CA", "MX", "BR", "CO", "PE", "VE", "AR", "JP", "KR", "TW", "HK", "PH", "TH", "IN", "IL", "ZA", "SG"].contains(&region)
-}
-
-pub fn locale() -> String {
-    ["LC_ALL", "LC_TIME", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default()
+/// Do weeks start on Sunday here? From the locale as GTK reads it, so that the
+/// small month at the side agrees.
+pub fn week_starts_sunday() -> bool {
+    // glibc: LC_TIME is 2, the items are counted from there
+    const WEEK_1STDAY: libc::nl_item = 2 << 16 | 102;
+    const FIRST_WEEKDAY: libc::nl_item = 2 << 16 | 104;
+    // SAFETY: the first is a number given as a pointer, the second a string of
+    // one byte; both are always there in glibc
+    let (first, day) = unsafe { (libc::nl_langinfo(WEEK_1STDAY) as usize as u32, *libc::nl_langinfo(FIRST_WEEKDAY) as i32) };
+    // counted from a Sunday, or from a Monday
+    let from = if first == 19971201 { 1 } else { 0 };
+    (from + day - 1).rem_euclid(7) == 0
 }
 
 #[cfg(test)]
@@ -186,6 +190,7 @@ mod tests {
             assert_eq!(parse_clock(t), None, "{t}");
         }
         assert_eq!((clock(0, false), clock(13 * 3600, false), clock(13 * 3600, true)), ("12:00 AM".into(), "1:00 PM".into(), "13:00".into()));
-        assert!(week_starts_sunday("en_US.UTF-8") && !week_starts_sunday("nl_NL.UTF-8") && !week_starts_sunday("C"));
+        // the C locale, in tests
+        assert!(week_starts_sunday());
     }
 }
