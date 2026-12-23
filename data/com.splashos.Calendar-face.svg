@@ -1,7 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe6f2"/></linearGradient></defs>
-  <rect x="8" y="10" width="112" height="112" rx="26" fill="#000" opacity=".18"/>
-  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#g)"/>
-  <rect x="8.75" y="8.75" width="110.5" height="110.5" rx="25.25" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
-  <path d="M8 34a26 26 0 0 1 26-26h60a26 26 0 0 1 26 26v6H8z" fill="#e8483f"/>
+  <!-- Calendar: a page over the month, in the style of Surf's icon -->
+  <defs>
+    <radialGradient id="g1" gradientUnits="userSpaceOnUse" cx="18" cy="22" r="122"><stop offset="0" stop-color="#ff9a85"/><stop offset="1" stop-color="#e8332f"/></radialGradient>
+    <clipPath id="tile"><rect x="8" y="8" width="112" height="112" rx="23.6"/></clipPath>
+    <radialGradient id="g2" gradientUnits="userSpaceOnUse" cx="46" cy="48" r="96"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ffd9d2"/></radialGradient>
+    <filter id="g3" color-interpolation-filters="sRGB" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur in="SourceAlpha" stdDeviation="2.4"/><feOffset dx="0" dy="-2" result="o"/><feFlood flood-color="#6a0508" flood-opacity="0.36"/><feComposite in2="o" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <path d="M8 48V31.600A23.600 23.600 0 0 1 31.600 8h64.800A23.600 23.600 0 0 1 120 31.600V38C102 46 84 45 64 41.500S28 39 8 48z" fill="url(#g1)"/>
+  <g clip-path="url(#tile)"><path d="M8 47C28 38 44 37 64 40.500S102 45 120 37v59.400a23.600 23.600 0 0 1-23.600 23.600H31.600A23.600 23.600 0 0 1 8 96.400z" fill="url(#g2)" filter="url(#g3)"/></g>
 </svg>
