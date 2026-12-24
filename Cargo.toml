@@ -25,6 +25,7 @@ gtk = { package = "gtk4", version = "0.9", features = ["v4_12"] }
 adw = { package = "libadwaita", version = "0.7", features = ["v1_5"] }
 glib = { version = "0.20", features = ["v2_72"] }
 libc = "0.2"
+splash-ui = { git = "https://github.com/MVDW-SplashOS/SplashKit" }
 
 [profile.release]
 lto = true

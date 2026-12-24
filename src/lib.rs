@@ -6,6 +6,7 @@ pub mod ics;
 pub mod remind;
 pub mod store;
 pub mod time;
-pub mod ui;
+
+pub use splash_ui as ui;
 
 pub const APP_ID: &str = "com.splashos.Calendar";

@@ -17,7 +17,7 @@ const CHIP: i32 = 23;
 
 pub fn startup(app: &adw::Application) {
     ui::style(include_str!("style.css"));
-    ui::about(app, APP_ID, "Calendar");
+    ui::about!(app, APP_ID, "Calendar");
     let a = app.clone();
     ui::action(app, app, "app", "quit", &["<Control>q"], move || a.quit());
     app.set_accels_for_action("window.close", &["<Control>w"]);
