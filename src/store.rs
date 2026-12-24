@@ -1,17 +1,29 @@
-//! The calendars: a folder with an iCalendar file for each.
+//! The calendars: a folder with an iCalendar file for each. The window and the
+//! service that syncs both write them: who saves takes along what changed on
+//! disk in the meantime.
 
 use crate::event::{Event, Occurrence};
 use crate::ics::{self, Component, Prop};
 use crate::time::Wall;
 use gtk::glib;
+use std::collections::{HashMap, HashSet};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub const COLORS: [&str; 8] = ["#3584e4", "#2ec27e", "#e5a50a", "#ff7800", "#e01b24", "#c061cb", "#986a44", "#5e5c64"];
 
+/// Of calendars of an online account: which account (its id in Settings), which
+/// of its calendars, and whether it can only be read.
+pub const ACCOUNT: &str = "X-SPLASHOS-ACCOUNT";
+pub const SOURCE: &str = "X-SPLASHOS-SOURCE";
+pub const READ_ONLY: &str = "X-SPLASHOS-READONLY";
+
 pub struct Calendar {
     pub path: PathBuf,
-    root: Component,
+    pub(crate) root: Component,
+    /// as it was in the file when we last read or wrote it
+    base: Component,
     /// the VEVENTs: their place in the file, and what is in them
     events: Vec<(usize, Event)>,
     written: Option<SystemTime>,
@@ -35,7 +47,53 @@ pub fn default_dir() -> PathBuf {
     glib::user_data_dir().join("splash-calendar")
 }
 
-fn empty() -> Component {
+/// While it is there nobody else writes in the folder.
+pub(crate) fn lock(dir: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(dir)?;
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(".lock"))?;
+    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(f)
+}
+
+/// Things with the same key belong together: an event and its changed days.
+fn key(c: &Component) -> String {
+    let id = c.text(if c.name == "VTIMEZONE" { "TZID" } else { "UID" });
+    if !id.is_empty() {
+        return format!("{} {id}", c.name);
+    }
+    let mut out = String::new();
+    c.write(&mut out);
+    out
+}
+
+/// `mine`, with what `theirs` changed since `base`. What both changed is mine.
+fn merge(base: &Component, mine: &Component, theirs: &Component) -> Component {
+    fn changed<T: PartialEq>(base: &[T], mine: &[T], theirs: &[T], key: impl Fn(&T) -> String) -> HashSet<String> {
+        let groups = |l: &[T]| {
+            let mut m: HashMap<String, Vec<usize>> = HashMap::new();
+            l.iter().enumerate().for_each(|(i, x)| m.entry(key(x)).or_default().push(i));
+            m
+        };
+        let (b, m, t) = (groups(base), groups(mine), groups(theirs));
+        let same = |k: &String, a: &HashMap<String, Vec<usize>>, al: &[T], c: &HashMap<String, Vec<usize>>, cl: &[T]| {
+            let (x, y) = (a.get(k).map_or(&[][..], |v| v), c.get(k).map_or(&[][..], |v| v));
+            x.len() == y.len() && x.iter().zip(y).all(|(i, j)| al[*i] == cl[*j])
+        };
+        b.keys().chain(t.keys()).filter(|k| !same(k, &b, base, &t, theirs) && same(k, &b, base, &m, mine)).cloned().collect()
+    }
+    let mut out = mine.clone();
+    let props = changed(&base.props, &mine.props, &theirs.props, |p| p.name.clone());
+    out.props.retain(|p| !props.contains(&p.name));
+    out.props.extend(theirs.props.iter().filter(|p| props.contains(&p.name)).cloned());
+    let children = changed(&base.children, &mine.children, &theirs.children, key);
+    out.children.retain(|c| !children.contains(&key(c)));
+    out.children.extend(theirs.children.iter().filter(|c| children.contains(&key(c))).cloned());
+    out
+}
+
+pub(crate) fn empty() -> Component {
     let mut root = Component::new("VCALENDAR");
     root.props.push(Prop::new("VERSION", "2.0"));
     root.props.push(Prop::new("PRODID", "-//SplashOS//Calendar//EN"));
@@ -43,10 +101,17 @@ fn empty() -> Component {
 }
 
 impl Calendar {
-    fn read(path: &Path) -> Result<Calendar, String> {
+    pub(crate) fn new(path: PathBuf, root: Component) -> Calendar {
+        let mut c = Calendar { path, root, base: Component::default(), events: Vec::new(), written: None };
+        c.index();
+        c
+    }
+
+    pub(crate) fn read(path: &Path) -> Result<Calendar, String> {
         let written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        let mut c = Calendar { path: path.into(), root: ics::parse(&String::from_utf8_lossy(&bytes))?, events: Vec::new(), written };
+        let root = ics::parse(&String::from_utf8_lossy(&bytes))?;
+        let mut c = Calendar { path: path.into(), base: root.clone(), root, events: Vec::new(), written };
         c.index();
         Ok(c)
     }
@@ -72,6 +137,24 @@ impl Calendar {
         self.root.text("X-SPLASHOS-HIDDEN") == "1"
     }
 
+    /// The id of the account it is synced with, or empty.
+    pub fn account(&self) -> String {
+        self.root.text(ACCOUNT)
+    }
+
+    pub fn source(&self) -> String {
+        self.root.text(SOURCE)
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.root.text(READ_ONLY) == "1"
+    }
+
+    /// From now on it is only here.
+    pub(crate) fn detach(&mut self) {
+        [ACCOUNT, SOURCE, READ_ONLY].iter().for_each(|p| self.root.set(p, None));
+    }
+
     pub fn len(&self) -> usize {
         self.events.len()
     }
@@ -87,15 +170,25 @@ impl Calendar {
     }
 
     fn save(&mut self) -> Result<(), String> {
+        let dir = self.path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let _lock = lock(&dir).map_err(|e| format!("The calendar could not be saved: {e}"))?;
+        if let Some(disk) = Calendar::read(&self.path).ok().filter(|d| d.root != self.base) {
+            self.root = merge(&self.base, &self.root, &disk.root);
+        }
+        self.write()
+    }
+
+    /// Without a look at what is there, for who has the lock.
+    pub(crate) fn write(&mut self) -> Result<(), String> {
         self.index();
         let tmp = self.path.with_extension("ics.new");
         let write = || {
-            std::fs::create_dir_all(self.path.parent().unwrap_or(Path::new(".")))?;
             std::fs::write(&tmp, self.text())?;
             std::fs::rename(&tmp, &self.path)?;
             std::fs::metadata(&self.path)?.modified()
         };
         self.written = Some(write().map_err(|e| format!("The calendar could not be saved: {e}"))?);
+        self.base = self.root.clone();
         Ok(())
     }
 }
@@ -118,7 +211,7 @@ impl Store {
             let mut root = empty();
             root.set_text("X-WR-CALNAME", "Personal");
             let path = s.free_path("personal");
-            s.calendars.push(Calendar { path, root, events: Vec::new(), written: None });
+            s.calendars.push(Calendar::new(path, root));
         }
         (s, errors)
     }
@@ -129,7 +222,7 @@ impl Store {
         self.calendars.iter().any(|c| c.written.is_some() && std::fs::metadata(&c.path).and_then(|m| m.modified()).ok() != c.written) || files > self.calendars.iter().filter(|c| c.written.is_some()).count()
     }
 
-    fn free_path(&self, name: &str) -> PathBuf {
+    pub(crate) fn free_path(&self, name: &str) -> PathBuf {
         let clean: String = name.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).take(40).collect();
         let clean = clean.trim_matches('-');
         let base = if clean.is_empty() { "calendar" } else { clean };
@@ -235,7 +328,9 @@ impl Store {
         root.set_text("X-WR-CALNAME", name);
         root.set_text("X-APPLE-CALENDAR-COLOR", color);
         root.set("X-SPLASHOS-HIDDEN", None);
-        let mut c = Calendar { path: self.free_path(name), root, events: Vec::new(), written: None };
+        let mut c = Calendar::new(self.free_path(name), root);
+        // of another computer, when it was exported there
+        c.detach();
         c.save()?;
         self.calendars.push(c);
         Ok(self.calendars.len() - 1)
@@ -248,6 +343,15 @@ impl Store {
         c.root.children.retain(|e| e.name != "VEVENT" || !uids.contains(&e.text("UID")));
         c.root.children.extend(content.children);
         c.save()
+    }
+
+    /// The whole event with its changed days, for [`Store::merge`] to bring back.
+    pub fn whole(&self, s: &Shown) -> Component {
+        let root = &self.calendars[s.calendar].root;
+        let uid = &s.event.uid;
+        let mut out = empty();
+        out.children = root.children.iter().enumerate().filter(|(i, c)| *i == s.index || !uid.is_empty() && c.name == "VEVENT" && c.text("UID") == *uid).map(|(_, c)| c.clone()).collect();
+        out
     }
 
     /// The file goes to the trash, or away when there is none.
@@ -320,6 +424,36 @@ mod tests {
         std::fs::write(dir.join("new.ics"), "nonsense").unwrap();
         assert!(s.is_outdated());
         assert_eq!(Store::open(&dir).1.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn two_writers() {
+        let dir = std::env::temp_dir().join(format!("splash-calendar-two-{}", std::process::id()));
+        let (mut a, _) = Store::open(&dir);
+        let d = day(2026, 12, 12);
+        for t in ["One", "Two", "Three"] {
+            a.put(0, None, &event(t, d, 12)).unwrap();
+        }
+        let (mut b, _) = Store::open(&dir);
+        let get = |s: &Store, t: &str| s.shown(d, d + 1).into_iter().find(|x| x.event.title == t).unwrap();
+        // b changes one, takes one out and adds one; a does not know
+        let two = get(&b, "Two");
+        b.put(0, Some((0, two.index)), &Event { title: "Two by b".into(), ..two.event }).unwrap();
+        b.remove(&get(&b, "Three"), false).unwrap();
+        b.put(0, None, &event("Four", d, 13)).unwrap();
+        b.rename(0, "By b", COLORS[2]).unwrap();
+        let one = get(&a, "One");
+        let whole = a.whole(&one);
+        a.remove(&one, false).unwrap();
+        let titles = |s: &Store| { let mut t: Vec<_> = s.shown(d, d + 1).iter().map(|x| x.event.title.clone()).collect(); t.sort(); t };
+        assert_eq!((titles(&a), a.calendars[0].name()), (vec!["Four".to_string(), "Two by b".into()], "By b".into()));
+        // undo leaves what b does afterwards
+        let (mut b, _) = Store::open(&dir);
+        b.remove(&get(&b, "Four"), false).unwrap();
+        a.merge(0, whole).unwrap();
+        assert_eq!(titles(&a), ["One", "Two by b"]);
+        assert_eq!(titles(&Store::open(&dir).0), titles(&a));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -17,13 +17,22 @@ GNOME Calendar. The code is new.
   Minutes" repeats it. What came up while the computer was off comes at the
   next login, if the event is not over. Hidden calendars do not remind.
 
-Not there yet: online accounts, and changing a single day of a repeating
-event.
+- **Online accounts** of Settings → Accounts. Apple, Nextcloud and other
+  CalDAV servers go both ways; calendars of Google and Outlook come by the
+  address they give out, only to read, because they let only registered apps
+  do more. The reminder service does the syncing (`src/sync.rs`): every ten
+  minutes, when you change something and when you open the window. When an
+  event was changed here and there, both stay. Nothing goes away here that
+  the server does not have.
+
+Not there yet: changing a single day of a repeating event.
 
 Each calendar is one iCalendar file in `~/.local/share/splash-calendar`.
 What the app does not understand stays in the file, and changes by others
-show up when the window gets the focus, so a sync tool can look after the
-folder.
+show up by themselves and are not overwritten, so another sync tool can look
+after the folder too. What syncing remembers is in
+`~/.local/state/splash-calendar/sync`; it can go, then everything is compared
+again.
 
 | File | What |
 |------|------|
@@ -31,6 +40,7 @@ folder.
 | `src/ics.rs` | reading and writing iCalendar files |
 | `src/event.rs` | events and when they repeat |
 | `src/store.rs` | the calendars on disk |
+| `src/sync.rs` | online accounts, through SplashKit's `splash-dav` |
 | `src/remind.rs` | the reminder service |
 | `src/canvas.rs` | the widget under the month and the week |
 | `src/editor.rs` | the event dialog |
@@ -64,6 +74,7 @@ splash_calendar:
 
 ```sh
 cargo test --lib
+RADICALE=$(command -v radicale) cargo test --test sync   # a real CalDAV server
 env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a cargo test --test gui
 ```
 

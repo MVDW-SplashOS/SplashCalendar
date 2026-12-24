@@ -124,6 +124,7 @@ pub fn serve() -> glib::ExitCode {
         }
     });
     s.tick();
+    crate::sync::serve();
     glib::MainLoop::new(None, false).run();
     glib::ExitCode::SUCCESS
 }

@@ -5,6 +5,7 @@ pub mod gui;
 pub mod ics;
 pub mod remind;
 pub mod store;
+pub mod sync;
 pub mod time;
 
 pub use splash_ui as ui;

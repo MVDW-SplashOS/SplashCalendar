@@ -104,9 +104,11 @@ pub struct Editor {
 
 impl Editor {
     /// `shown`: the event to change; without it `start` (and `all_day`) are
-    /// for a new one.
+    /// for a new one. `calendars` are those it can go to: without any it is
+    /// only to look at.
     pub fn open(parent: &impl IsA<gtk::Widget>, calendars: &[String], calendar: usize, shown: Option<&Shown>, start: Wall, all_day: bool, h24: bool, done: impl Fn(Outcome) + 'static) -> Rc<Editor> {
         let is_new = shown.is_none();
+        let read_only = calendars.is_empty();
         let old = shown.map(|s| s.event.clone()).unwrap_or_else(|| Event {
             uid: store::new_uid(),
             title: String::new(),
@@ -193,18 +195,24 @@ impl Editor {
         noted.add(&frame);
 
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).margin_top(12).margin_bottom(18).margin_start(12).margin_end(12).build();
-        if old.rule.is_some() || old.odd_rule {
-            let l = gtk::Label::builder().label("This event repeats: changes are for all of its days.").wrap(true).css_classes(["dim-label", "caption"]).build();
+        if read_only || old.rule.is_some() || old.odd_rule {
+            let l = gtk::Label::builder().label(if read_only { "This calendar can only be read here." } else { "This event repeats: changes are for all of its days." }).wrap(true).css_classes(["dim-label", "caption"]).build();
             column.append(&l);
         }
         for g in [&first, &times, &repeating, &more, &noted] {
             column.append(g);
         }
-        let cancel = gtk::Button::with_label("Cancel");
+        if read_only {
+            [&first, &times, &repeating].iter().for_each(|g| g.set_sensitive(false));
+            notes.set_editable(false);
+            more.set_visible(false);
+        }
+        let cancel = gtk::Button::with_label(if read_only { "Close" } else { "Cancel" });
         let save = gtk::Button::with_label(if is_new { "Add" } else { "Save" });
         save.add_css_class("suggested-action");
         let header = adw::HeaderBar::builder().show_end_title_buttons(false).show_start_title_buttons(false).build();
         header.pack_start(&cancel);
+        save.set_visible(!read_only);
         header.pack_end(&save);
         let view = adw::ToolbarView::new();
         view.add_top_bar(&header);
@@ -215,7 +223,7 @@ impl Editor {
         e.wire();
 
         let done = Rc::new(done);
-        if !is_new {
+        if !is_new && !read_only {
             let removes: &[(&str, bool)] = if e.old.rule.is_some() || e.old.instead_of.is_some() { &[("Delete Only This Day", true), ("Delete All Days", false)] } else { &[("Delete Event", false)] };
             let buttons = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).build();
             for (label, only_this) in removes {

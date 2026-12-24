@@ -70,6 +70,8 @@ fn main() {
     strict();
     let home = std::env::temp_dir().join(format!("splash-calendar-{}", std::process::id()));
     std::env::set_var("XDG_CONFIG_HOME", home.join("config"));
+    std::env::set_var("XDG_DATA_HOME", home.join("data"));
+    std::env::set_var("XDG_STATE_HOME", home.join("state"));
     adw::init().expect("a display");
     let app = adw::Application::builder().application_id("com.splashos.Calendar.Test").flags(gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_startup(gui::startup);
@@ -177,6 +179,37 @@ fn main() {
     // eight in New York, on the clocks here
     let here = glib::DateTime::from_unix_local(1799154000).unwrap();
     assert_eq!(train.when.start, Wall::new(day(2027, 1, 5), here.hour(), here.minute()));
+
+    // calendars of an account; the window sees the file by itself
+    let account = splash_dav::Account { id: "g".into(), name: "Google Work".into(), how: splash_dav::How::Links(vec![]), on: true };
+    splash_dav::put(account).unwrap();
+    std::fs::write(dir.join("team.ics"), file("Team", "#2ec27e", "X-SPLASHOS-ACCOUNT:g\nX-SPLASHOS-SOURCE:x\nX-SPLASHOS-READONLY:1\n".to_string() + &event("t", "SUMMARY:Offsite\nDTSTART:20270106T100000\nDTEND:20270106T160000\nDESCRIPTION:Bring lunch"))).unwrap();
+    settle(1200);
+    assert_eq!(w.on(day(2027, 1, 6)).len(), 1);
+    w.window.set_default_size(1080, 720);
+    shot(&w.window, "account");
+    // only to look at
+    let e = w.edit(&w.on(day(2027, 1, 6))[0]);
+    settle(400);
+    shot(&w.window, "read-only");
+    assert!(!e.save.is_visible() && !e.title.is_sensitive());
+    e.dialog.force_close();
+    settle(300);
+    // and nothing new goes there
+    let e = w.create(Wall::new(day(2027, 1, 7), 11, 0), false);
+    settle(300);
+    e.title.set_text("Call");
+    e.save.emit_clicked();
+    settle(300);
+    assert!(!std::fs::read_to_string(dir.join("team.ics")).unwrap().contains("Call") && std::fs::read_to_string(dir.join("personal.ics")).unwrap().contains("Call"));
+    let team = w.store.borrow().calendars.iter().position(|c| c.name() == "Team").unwrap();
+    w.calendar_dialog(Some(team), None);
+    settle(400);
+    shot(&w.window, "synced");
+    let d = w.window.visible_dialog().unwrap().downcast::<adw::AlertDialog>().unwrap();
+    assert!(d.body().contains("Google Work") && !d.has_response("remove") && d.has_response("export"));
+    d.force_close();
+    settle(300);
 
     // small, and today
     act(&w.window, "win.view", Some("month"));

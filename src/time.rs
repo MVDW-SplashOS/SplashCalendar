@@ -76,7 +76,7 @@ impl Zone {
             Zone::Utc => TimeZone::utc(),
             Zone::Local => TimeZone::local(),
             // a name only the sender knows: as if it was here
-            Zone::Named(n) => TimeZone::from_identifier(Some(n)).unwrap_or_else(TimeZone::local),
+            Zone::Named(n) => TimeZone::from_identifier(Some(windows(n).unwrap_or(n))).unwrap_or_else(TimeZone::local),
         }
     }
 
@@ -96,6 +96,25 @@ impl Zone {
     pub fn convert(&self, w: Wall, to: &Zone) -> Wall {
         if self == to { w } else { to.wall(self.unix(w)) }
     }
+}
+
+/// The names Outlook uses.
+fn windows(name: &str) -> Option<&'static str> {
+    const NAMES: [(&str, &str); 44] = [
+        ("Dateline", "Etc/GMT+12"), ("Hawaiian", "Pacific/Honolulu"), ("Alaskan", "America/Anchorage"), ("Pacific", "America/Los_Angeles"),
+        ("US Mountain", "America/Phoenix"), ("Mountain", "America/Denver"), ("Central America", "America/Guatemala"), ("Central", "America/Chicago"),
+        ("Canada Central", "America/Regina"), ("SA Pacific", "America/Bogota"), ("Eastern", "America/New_York"), ("Atlantic", "America/Halifax"),
+        ("SA Western", "America/La_Paz"), ("Newfoundland", "America/St_Johns"), ("E. South America", "America/Sao_Paulo"), ("Argentina", "America/Buenos_Aires"),
+        ("SA Eastern", "America/Cayenne"), ("Azores", "Atlantic/Azores"), ("GMT", "Europe/London"), ("Greenwich", "Atlantic/Reykjavik"),
+        ("Morocco", "Africa/Casablanca"), ("W. Europe", "Europe/Berlin"), ("Central Europe", "Europe/Budapest"), ("Romance", "Europe/Paris"),
+        ("Central European", "Europe/Warsaw"), ("W. Central Africa", "Africa/Lagos"), ("GTB", "Europe/Bucharest"), ("Egypt", "Africa/Cairo"),
+        ("E. Europe", "Europe/Chisinau"), ("FLE", "Europe/Kiev"), ("South Africa", "Africa/Johannesburg"), ("Israel", "Asia/Jerusalem"),
+        ("Turkey", "Europe/Istanbul"), ("Russian", "Europe/Moscow"), ("Arab", "Asia/Riyadh"), ("Arabian", "Asia/Dubai"),
+        ("Pakistan", "Asia/Karachi"), ("India", "Asia/Calcutta"), ("SE Asia", "Asia/Bangkok"), ("China", "Asia/Shanghai"),
+        ("Singapore", "Asia/Singapore"), ("Tokyo", "Asia/Tokyo"), ("AUS Eastern", "Australia/Sydney"), ("New Zealand", "Pacific/Auckland"),
+    ];
+    let name = name.strip_suffix(" Standard Time")?;
+    NAMES.iter().find(|(n, _)| *n == name).map(|(_, z)| *z)
 }
 
 pub fn now() -> Wall {

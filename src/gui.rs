@@ -4,7 +4,7 @@ use crate::canvas::{self, Canvas, Place};
 use crate::editor::{self, Editor, Outcome};
 use crate::store::{self, Shown, Store, COLORS};
 use crate::time::{self, Wall};
-use crate::{ics, ui, APP_ID};
+use crate::{ics, sync, ui, APP_ID};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use std::cell::{Cell, RefCell};
@@ -72,6 +72,13 @@ pub struct Window {
     h24: bool,
     sunday: bool,
     open: Cell<bool>,
+    /// who else writes the files
+    monitor: RefCell<Option<gio::FileMonitor>>,
+}
+
+/// The online accounts: their id and name.
+fn accounts() -> Vec<(String, String)> {
+    splash_dav::accounts().unwrap_or_default().into_iter().map(|a| (a.id, a.name)).collect()
 }
 
 /// The desktop's clock format; 24 hours without its schema.
@@ -189,7 +196,7 @@ impl Window {
             window, title, month, week, calendars, stack, month_head, week_head, week_scroll, picker, split, toasts, colors, dir,
             store: RefCell::new(store), settings: RefCell::new(settings),
             view: Cell::new(view), day: Cell::new(t), today: Cell::new(t), quiet: Cell::new(false),
-            h24, sunday: time::week_starts_sunday(), open: Cell::new(true),
+            h24, sunday: time::week_starts_sunday(), open: Cell::new(true), monitor: RefCell::default(),
         });
         w.actions(app);
         w.wire();
@@ -290,17 +297,37 @@ impl Window {
             glib::Propagation::Stop
         });
         self.month.add_controller(wheel);
-        // a sync tool may have written the files
+        // the service that syncs may have written the files, or another program
         let weak = Rc::downgrade(self);
         self.window.connect_is_active_notify(move |win| {
             if let Some(w) = weak.upgrade().filter(|_| win.is_active()) {
+                sync::ask();
                 w.reload();
             }
         });
+        if let Ok(m) = gio::File::for_path(&self.dir).monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE) {
+            let weak = Rc::downgrade(self);
+            let waiting = Rc::new(Cell::new(false));
+            m.connect_changed(move |_, _, _, _| {
+                if waiting.replace(true) {
+                    return;
+                }
+                let (weak, waiting) = (weak.clone(), waiting.clone());
+                glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+                    waiting.set(false);
+                    if let Some(w) = weak.upgrade().filter(|w| w.open.get()) {
+                        w.reload();
+                    }
+                });
+            });
+            self.monitor.replace(Some(m));
+        }
         let weak = Rc::downgrade(self);
         glib::timeout_add_seconds_local(30, move || match weak.upgrade().filter(|w| w.open.get()) {
             Some(w) => {
                 w.tick();
+                // what came while a dialog was open
+                w.reload();
                 glib::ControlFlow::Continue
             }
             None => glib::ControlFlow::Break,
@@ -569,45 +596,59 @@ impl Window {
 
     // ---- events ----
 
-    fn names(&self) -> Vec<String> {
-        self.store.borrow().calendars.iter().map(|c| c.name()).collect()
+    /// The calendars you can put something in: where they are, and their names.
+    fn writable(&self) -> (Vec<usize>, Vec<String>) {
+        let accounts = accounts();
+        let s = self.store.borrow();
+        let all: Vec<_> = s.calendars.iter().enumerate().filter(|(_, c)| !c.is_read_only()).map(|(i, c)| (i, c.name(), c.account())).collect();
+        let twice = |n: &str| all.iter().filter(|(_, o, _)| o == n).count() > 1;
+        // "Home" is a name that many have
+        let name = |n: &String, a: &str| match accounts.iter().find(|(id, _)| id == a) {
+            Some((_, a)) if twice(n) => format!("{n} ({a})"),
+            _ => n.clone(),
+        };
+        (all.iter().map(|(i, ..)| *i).collect(), all.iter().map(|(_, n, a)| name(n, a)).collect())
     }
 
     pub fn create(self: &Rc<Self>, start: Wall, all_day: bool) -> Rc<Editor> {
         let start = if all_day { Wall { day: start.day, sec: 0 } } else { start };
         // the one used last
         let last = self.settings.borrow().string("calendar");
-        let at = self.names().iter().position(|n| Some(n) == last.as_ref()).unwrap_or(0);
+        let (places, names) = self.writable();
+        if places.is_empty() {
+            // only calendars to look at: one for this then
+            self.change(|s| s.add("Personal", COLORS[0], None));
+            return self.create(start, all_day);
+        }
+        let at = names.iter().position(|n| Some(n) == last.as_ref()).unwrap_or(0);
         let this = self.clone();
-        Editor::open(&self.window, &self.names(), at, None, start, all_day, self.h24, move |o| {
+        Editor::open(&self.window, &names.clone(), at, None, start, all_day, self.h24, move |o| {
             if let Outcome::Save(c, e) = o {
-                let name = this.names()[c].clone();
-                this.settings.borrow_mut().set_string("calendar", &name);
-                this.change(|s| s.put(c, None, &e));
+                this.settings.borrow_mut().set_string("calendar", &names[c]);
+                this.change(|s| s.put(places[c], None, &e));
             }
         })
     }
 
     pub fn edit(self: &Rc<Self>, shown: &Shown) -> Rc<Editor> {
         let (this, s) = (self.clone(), shown.clone());
-        Editor::open(&self.window, &self.names(), shown.calendar, Some(shown), shown.event.start, false, self.h24, move |o| match o {
+        let (places, names) = if self.store.borrow().calendars[shown.calendar].is_read_only() { Default::default() } else { self.writable() };
+        let at = places.iter().position(|i| *i == shown.calendar).unwrap_or(0);
+        Editor::open(&self.window, &names, at, Some(shown), shown.event.start, false, self.h24, move |o| match o {
             Outcome::Save(c, e) => {
-                this.change(|st| st.put(c, Some((s.calendar, s.index)), &e));
+                this.change(|st| st.put(places[c], Some((s.calendar, s.index)), &e));
             }
             Outcome::Remove { only_this } => {
-                let before: Vec<(PathBuf, String)> = this.store.borrow().calendars.iter().filter(|c| c.path.exists()).map(|c| (c.path.clone(), c.text())).collect();
+                let (whole, path) = (this.store.borrow().whole(&s), this.store.borrow().calendars[s.calendar].path.clone());
                 if this.change(|st| st.remove(&s, only_this)).is_some() {
                     let toast = adw::Toast::builder().title(glib::markup_escape_text(&format!("“{}” deleted", title_of(&s)))).button_label("Undo").build();
                     let w = this.clone();
                     toast.connect_button_clicked(move |_| {
-                        for (path, text) in &before {
-                            if std::fs::write(path, text).is_err() {
-                                w.say("The event could not be brought back");
-                            }
-                        }
-                        w.store.replace(Store::open(&w.dir).0);
-                        w.fill_calendars();
-                        w.show();
+                        let whole = whole.clone();
+                        w.change(|st| {
+                            let i = st.calendars.iter().position(|c| c.path == path).ok_or("The event could not be brought back")?;
+                            st.merge(i, whole)
+                        });
                     });
                     this.toasts.add_toast(toast);
                 }
@@ -626,6 +667,7 @@ impl Window {
         });
         self.calendars.remove_all();
         let mut css = String::new();
+        let accounts = accounts();
         for (i, c) in self.store.borrow().calendars.iter().enumerate() {
             let color = c.color();
             css += &format!(
@@ -648,7 +690,15 @@ impl Window {
             });
             row.append(&check);
             row.append(&gtk::Box::builder().css_classes(["swatch".to_string(), format!("calendar-{i}")]).valign(gtk::Align::Center).build());
-            row.append(&gtk::Label::builder().label(c.name()).hexpand(true).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
+            let names = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
+            names.append(&gtk::Label::builder().label(c.name()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
+            if let Some((_, a)) = accounts.iter().find(|(id, _)| *id == c.account()).filter(|(_, a)| *a != c.name()) {
+                names.append(&gtk::Label::builder().label(a).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["caption", "dim-label"]).build());
+            }
+            row.append(&names);
+            if c.is_read_only() {
+                row.append(&gtk::Image::builder().icon_name("changes-prevent-symbolic").tooltip_text("Can only be read here").css_classes(["dim-label"]).build());
+            }
             let edit = ui::icon_button("document-edit-symbolic", "Edit Calendar");
             edit.add_css_class("flat");
             let weak = Rc::downgrade(self);
@@ -674,7 +724,7 @@ impl Window {
         let target = adw::ComboRow::builder().title("Add To").build();
         if content.is_some() {
             let mut names = vec!["New Calendar".to_string()];
-            names.extend(self.names());
+            names.extend(self.writable().1);
             target.set_model(Some(&gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>())));
             group.add(&target);
         }
@@ -718,12 +768,15 @@ impl Window {
             }
             _ => ("New Calendar".to_string(), "_Add"),
         };
-        let d = adw::AlertDialog::new(Some(&heading), None);
+        let synced = at.map(|i| self.store.borrow().calendars[i].account()).filter(|a| !a.is_empty());
+        let account = synced.as_ref().and_then(|s| accounts().into_iter().find(|(id, _)| id == s)).map(|(_, a)| a);
+        let d = adw::AlertDialog::new(Some(&heading), account.map(|a| format!("Synced with {a}. The name and the colour are changed only here.")).as_deref());
         d.set_extra_child(Some(&group));
         d.add_response("cancel", "_Cancel");
         if at.is_some() {
             d.add_response("export", "_Export…");
-            if self.store.borrow().calendars.len() > 1 {
+            // that is for Settings, or for the account itself
+            if synced.is_none() && self.store.borrow().calendars.len() > 1 {
                 d.add_response("remove", "_Delete");
                 d.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
             }
@@ -759,7 +812,7 @@ impl Window {
                 ("ok", None) => {
                     let content = content.take();
                     let first = content.as_ref().and_then(|c| c.children.iter().find_map(crate::event::Event::read)).map(|e| e.start.day);
-                    let into = (target.model().is_some() && target.selected() > 0).then(|| target.selected() as usize - 1);
+                    let into = (target.model().is_some() && target.selected() > 0).then(|| w.writable().0[target.selected() as usize - 1]);
                     let done = w.change(|s| match (into, content) {
                         (Some(i), Some(c)) => s.merge(i, c),
                         (_, c) => s.add(&name, &color, c).map(|_| ()),
