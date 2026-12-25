@@ -333,7 +333,16 @@ impl Occurrence {
 
 impl Event {
     pub fn read(c: &Component) -> Option<Event> {
-        if c.name != "VEVENT" || c.prop("STATUS").is_some_and(|s| s.value.eq_ignore_ascii_case("CANCELLED")) {
+        if Event::is_cancelled(c) { None } else { Event::read_any(c) }
+    }
+
+    pub fn is_cancelled(c: &Component) -> bool {
+        c.prop("STATUS").is_some_and(|s| s.value.trim().eq_ignore_ascii_case("CANCELLED"))
+    }
+
+    /// Also one that is cancelled: it still says which repetition is off.
+    pub fn read_any(c: &Component) -> Option<Event> {
+        if c.name != "VEVENT" {
             return None;
         }
         let (start, z) = prop_time(c.prop("DTSTART")?)?;
@@ -410,7 +419,8 @@ impl Event {
         let local = |w: Wall| if self.all_day { w } else { self.zone.convert(w, &Zone::Local) };
         let place = |w: Wall| {
             let start = local(w);
-            let end = if self.all_day { w.plus(length) } else { start.plus(length) };
+            // the clocks here may jump while it is on
+            let end = local(w.plus(length)).max(start);
             Occurrence { start, end, original: w }
         };
         let seen = |o: &Occurrence| o.start.day < to && o.last_day() >= from;
@@ -555,6 +565,22 @@ mod tests {
         let o = e.occurrences(day(2026, 3, 1), day(2026, 5, 1), &[]);
         let utc: Vec<i64> = o.iter().map(|o| e.zone.unix(o.original) % 86_400 / 3600).collect();
         assert_eq!(utc, [8, 8, 7, 7]);
+    }
+
+    #[test]
+    fn ends_across_summer_time() {
+        // the clocks jump during these, in one of the two zones: both ends
+        // are the moments the file says
+        for e in [
+            event("DTSTART;TZID=Europe/Amsterdam:20260328T230000\nDTEND;TZID=Europe/Amsterdam:20260329T060000"),
+            event("DTSTART:20260328T230000Z\nDTEND:20260329T050000Z"),
+        ] {
+            let o = e.occurrences(day(2026, 3, 1), day(2026, 5, 1), &[]).remove(0);
+            assert_eq!((Zone::Local.unix(o.start), Zone::Local.unix(o.end)), (e.zone.unix(e.start), e.zone.unix(e.end)));
+        }
+        // the hour that comes twice: never an end before the start
+        let o = event("DTSTART:20261025T003000Z\nDTEND:20261025T011500Z").occurrences(day(2026, 10, 1), day(2026, 11, 1), &[]).remove(0);
+        assert!(o.end >= o.start);
     }
 
     #[test]

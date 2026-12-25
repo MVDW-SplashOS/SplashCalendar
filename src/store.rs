@@ -4,7 +4,7 @@
 
 use crate::event::{Event, Occurrence};
 use crate::ics::{self, Component, Prop};
-use crate::time::Wall;
+use crate::time::{Wall, Zone};
 use gtk::glib;
 use std::collections::{HashMap, HashSet};
 use std::os::fd::AsRawFd;
@@ -26,6 +26,8 @@ pub struct Calendar {
     base: Component,
     /// the VEVENTs: their place in the file, and what is in them
     events: Vec<(usize, Event)>,
+    /// repetitions that do not happen: (UID, the zone, the start)
+    cancelled: Vec<(String, Zone, Wall)>,
     written: Option<SystemTime>,
 }
 
@@ -102,7 +104,7 @@ pub(crate) fn empty() -> Component {
 
 impl Calendar {
     pub(crate) fn new(path: PathBuf, root: Component) -> Calendar {
-        let mut c = Calendar { path, root, base: Component::default(), events: Vec::new(), written: None };
+        let mut c = Calendar { path, root, base: Component::default(), events: Vec::new(), cancelled: Vec::new(), written: None };
         c.index();
         c
     }
@@ -111,13 +113,14 @@ impl Calendar {
         let written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let root = ics::parse(&String::from_utf8_lossy(&bytes))?;
-        let mut c = Calendar { path: path.into(), base: root.clone(), root, events: Vec::new(), written };
+        let mut c = Calendar { path: path.into(), base: root.clone(), root, events: Vec::new(), cancelled: Vec::new(), written };
         c.index();
         Ok(c)
     }
 
     fn index(&mut self) {
         self.events = self.root.children.iter().enumerate().filter_map(|(i, c)| Some((i, Event::read(c)?))).collect();
+        self.cancelled = self.root.children.iter().filter(|c| Event::is_cancelled(c)).filter_map(Event::read_any).filter_map(|e| Some((e.uid, if e.all_day { Zone::Local } else { e.zone }, e.instead_of?))).collect();
     }
 
     pub fn name(&self) -> String {
@@ -244,7 +247,9 @@ impl Store {
             for (index, e) in &c.events {
                 let Some((from, to)) = range(e) else { continue };
                 let moved: Vec<Wall> = if e.rule.is_some() {
-                    c.events.iter().filter(|(_, o)| o.uid == e.uid).filter_map(|(_, o)| Some(if o.all_day || e.all_day { o.instead_of? } else { o.zone.convert(o.instead_of?, &e.zone) })).collect()
+                    let changed = c.events.iter().filter(|(_, o)| o.uid == e.uid).filter_map(|(_, o)| Some(if o.all_day || e.all_day { o.instead_of? } else { o.zone.convert(o.instead_of?, &e.zone) }));
+                    let off = c.cancelled.iter().filter(|(uid, ..)| *uid == e.uid).map(|(_, zone, w)| if e.all_day { *w } else { zone.convert(*w, &e.zone) });
+                    changed.chain(off).collect()
                 } else {
                     Vec::new()
                 };
@@ -374,7 +379,7 @@ pub fn new_uid() -> String {
 mod tests {
     use super::*;
     use crate::event::{Freq, Rule, Until};
-    use crate::time::{day, Zone};
+    use crate::time::day;
 
     fn event(title: &str, d: i32, hour: i32) -> Event {
         let start = Wall::new(d, hour, 0);
@@ -454,6 +459,18 @@ mod tests {
         a.merge(0, whole).unwrap();
         assert_eq!(titles(&a), ["One", "Two by b"]);
         assert_eq!(titles(&Store::open(&dir).0), titles(&a));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cancelled_repetitions() {
+        let dir = std::env::temp_dir().join(format!("splash-calendar-cancelled-{}", std::process::id()));
+        let (mut s, _) = Store::open(&dir);
+        // what Exchange and Google send when one time of a series is off
+        let file = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nSUMMARY:Swim\nDTSTART:20260105T090000\nDTEND:20260105T100000\nRRULE:FREQ=WEEKLY;COUNT=3\nEND:VEVENT\nBEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20260112T090000\nSTATUS:CANCELLED\nSUMMARY:Swim\nDTSTART:20260112T090000\nDTEND:20260112T100000\nEND:VEVENT\nEND:VCALENDAR";
+        s.merge(0, ics::parse(file).unwrap()).unwrap();
+        let days: Vec<i32> = s.shown(day(2026, 1, 1), day(2026, 2, 1)).iter().map(|x| x.when.start.day - day(2026, 1, 1) + 1).collect();
+        assert_eq!(days, [5, 19]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
