@@ -671,7 +671,7 @@ dependencies = [
 [[package]]
 name = "splash-dav"
 version = "0.1.0"
-source = "git+https://github.com/MVDW-SplashOS/SplashKit#9317926e67bd35cda59a04054c1a6b829e0f9b2d"
+source = "git+https://github.com/MVDW-SplashOS/SplashKit#cb6ee7d208605a1adb5f702fa70212ffcd8f17a8"
 dependencies = [
  "glib",
  "roxmltree",
@@ -683,7 +683,7 @@ dependencies = [
 [[package]]
 name = "splash-net"
 version = "0.1.0"
-source = "git+https://github.com/MVDW-SplashOS/SplashKit#9317926e67bd35cda59a04054c1a6b829e0f9b2d"
+source = "git+https://github.com/MVDW-SplashOS/SplashKit#cb6ee7d208605a1adb5f702fa70212ffcd8f17a8"
 dependencies = [
  "async-channel",
  "glib",
@@ -693,7 +693,7 @@ dependencies = [
 [[package]]
 name = "splash-ui"
 version = "0.1.0"
-source = "git+https://github.com/MVDW-SplashOS/SplashKit#9317926e67bd35cda59a04054c1a6b829e0f9b2d"
+source = "git+https://github.com/MVDW-SplashOS/SplashKit#cb6ee7d208605a1adb5f702fa70212ffcd8f17a8"
 dependencies = [
  "glib",
  "gtk4",
